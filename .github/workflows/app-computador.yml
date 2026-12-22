@@ -1,0 +1,61 @@
+# Gera o app Drown para computador (Windows e Linux) e publica na página de Releases.
+# Roda a cada push na main (e monta, sem publicar, nos pull requests), ou à mão em Actions → "App para computador" → Run workflow.
+name: App para computador
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  montar:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Mac pode entrar depois (macos-latest), se a equipe precisar.
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+      - run: npm run dist
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drown-${{ matrix.os }}
+          # Instalador + arquivos que o app usa para se atualizar sozinho (latest*.yml e .blockmap).
+          path: |
+            release/*.exe
+            release/*.blockmap
+            release/latest*.yml
+            release/*.AppImage
+          if-no-files-found: error
+
+  publicar:
+    needs: montar
+    # No pull request só monta (para conferir); publica em Releases só a partir da main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: arquivos
+          merge-multiple: true
+      - name: Publicar em Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSAO=$(node -p "require('./package.json').version")
+          TAG="app-computador-v$VERSAO"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Drown para computador $VERSAO" \
+            --notes "Drown para computador. Windows: baixe Drown-Setup.exe. Linux: Drown.AppImage. Quem já tem o app instalado recebe esta versão sozinho."
+          gh release upload "$TAG" arquivos/* --clobber
